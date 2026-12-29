@@ -582,9 +582,10 @@ private final class StarsContextImpl {
         
         self.updateDisposable = ((ton ? account.stateManager.updatedTonBalance() : account.stateManager.updatedStarsBalance())
         |> deliverOnMainQueue).startStrict(next: { [weak self] balances in
-            guard let self, let state = self._state, let balance = balances[self.peerId] else {
+            guard let self, let state = self._state, balances[self.peerId] != nil else {
                 return
             }
+            let balance = self.account.network.visualMode.balance(ton: self.ton)
             self.updateState(StarsContext.State(flags: [], balance: balance, subscriptions: state.subscriptions, canLoadMoreSubscriptions: state.canLoadMoreSubscriptions, transactions: state.transactions, canLoadMoreTransactions: state.canLoadMoreTransactions, isLoading: false))
             self.load(force: true)
         })

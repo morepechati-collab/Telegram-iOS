@@ -1364,6 +1364,7 @@ public class Account {
         self.auxiliaryMethods = auxiliaryMethods
         self.supplementary = supplementary
         self.isSupportUser = isSupportUser
+        network.visualMode.attach(accountPeerId: peerId, postbox: postbox)
         // Once the account's record is gone, nothing still waiting on its network keeps it or this Postbox alive.
         network.closeWhenAccountRecordIsRemoved(accountManager: accountManager, id: id)
         

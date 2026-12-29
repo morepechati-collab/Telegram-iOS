@@ -1,0 +1,116 @@
+name: Mod IPA
+
+# Started by hand only (Actions -> Mod IPA -> Run workflow). Needs three repository secrets: TG_API_ID, TG_API_HASH and
+# IPA_PASSWORD. The IPA holds the api_hash, so the artifact, which others can download from a public repository, is
+# encrypted. Never upload the plain IPA or make a release of it.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mod-ipa
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 355
+
+    steps:
+      - name: Check the secrets
+        env:
+          TG_API_ID: ${{ secrets.TG_API_ID }}
+          TG_API_HASH: ${{ secrets.TG_API_HASH }}
+          IPA_PASSWORD: ${{ secrets.IPA_PASSWORD }}
+        run: |
+          for name in TG_API_ID TG_API_HASH IPA_PASSWORD; do
+            if [ -z "${!name}" ]; then
+              echo "::error::The secret $name is not set"
+              exit 1
+            fi
+          done
+
+      - uses: actions/checkout@v5
+        with:
+          submodules: recursive
+          fetch-depth: 1
+
+      - name: Select Xcode
+        run: |
+          VERSION=$(python3 -c 'import json; print(json.load(open("versions.json"))["xcode"])')
+          if [ -d "/Applications/Xcode_$VERSION.app" ]; then
+            sudo xcode-select -s "/Applications/Xcode_$VERSION.app/Contents/Developer"
+          fi
+          xcodebuild -version
+          df -h /
+
+      - name: Restore the build cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/telegram-bazel-cache
+          key: bazel-${{ github.run_id }}
+          restore-keys: bazel-
+
+      - name: Build
+        timeout-minutes: 320
+        env:
+          TG_API_ID: ${{ secrets.TG_API_ID }}
+          TG_API_HASH: ${{ secrets.TG_API_HASH }}
+        run: |
+          set -eo pipefail
+          CONFIGURATION="$RUNNER_TEMP/configuration.json"
+          python3 - "$CONFIGURATION" <<'PY'
+          import json, os, sys
+          configuration = json.load(open("build-system/appstore-configuration.json"))
+          configuration.update({
+              "api_id": os.environ["TG_API_ID"].strip(),
+              "api_hash": os.environ["TG_API_HASH"].strip(),
+              "is_internal_build": "false",
+              "is_appstore_build": "false",
+              "appstore_id": "0",
+              "premium_iap_product_id": "",
+              "enable_siri": False,
+              "enable_icloud": False,
+          })
+          json.dump(configuration, open(sys.argv[1], "w"))
+          PY
+          python3 build-system/Make/ImportCertificates.py --path build-system/fake-codesigning/certs
+          mkdir -p ~/telegram-bazel-cache
+          # Extensions are left out: a free Apple ID has few app ids, and one app is simpler to sign again.
+          # Through .bazelrc, because Make.py takes --bazelArguments and never uses it.
+          printf '\nbuild --//Telegram:disableExtensions\n' >> .bazelrc
+          python3 -u build-system/Make/Make.py \
+            --overrideXcodeVersion \
+            --cacheDir="$HOME/telegram-bazel-cache" \
+            build \
+            --configurationPath="$CONFIGURATION" \
+            --codesigningInformationPath=build-system/fake-codesigning \
+            --configuration=release_arm64 \
+            --continueOnError \
+            --buildNumber="$((100000 + GITHUB_RUN_NUMBER))"
+
+      - name: Save the build cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: ~/telegram-bazel-cache
+          key: bazel-${{ github.run_id }}
+
+      - name: Encrypt the IPA
+        env:
+          IPA_PASSWORD: ${{ secrets.IPA_PASSWORD }}
+        run: |
+          set -eo pipefail
+          mkdir -p out
+          openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -salt \
+            -in bazel-bin/Telegram/Telegram.ipa -out out/mod.ipa.enc -pass env:IPA_PASSWORD
+          ls -la out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mod-ipa-encrypted
+          path: out/mod.ipa.enc
+          retention-days: 7
+          if-no-files-found: error

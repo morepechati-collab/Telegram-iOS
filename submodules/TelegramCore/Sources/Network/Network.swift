@@ -966,6 +966,8 @@ public final class Network: NSObject {
     let requestGate = NetworkRequestGate()
     private let accountRecordRemovalDisposable = MetaDisposable()
     let basePath: String
+    /// The mod: answers paid requests on the device (`VisualMode`).
+    public let visualMode: VisualMode
     private let mainSessionDelegate: NetworkMainSessionDelegate
     public let telemetry: NetworkTelemetry?
     private let useRequestTimeoutTimers: Bool
@@ -1053,6 +1055,7 @@ public final class Network: NSObject {
     
     fileprivate init(queue: Queue, datacenterId: Int, context: MTContext, engine: NetworkEngine, switchingEngine: SwitchingNetworkEngine?, engineFactory: NetworkEngineFactory?, rustEngineDisabled: Bool, rustEngineWaitsForWebProxy: Bool, mainSession: NetworkEngineSession, mainSessionDelegate: NetworkMainSessionDelegate, telemetry: NetworkTelemetry?, _connectionStatus: Promise<ConnectionStatus>, basePath: String, appDataDisposable: Disposable, encryptionProvider: EncryptionProvider, useRequestTimeoutTimers: Bool, useBetaFeatures: Bool, useExperimentalFeatures: Bool, baseTcpConnectionInterfaceFactory: ((MTTcpConnectionInterfaceDelegate, DispatchQueue) -> MTTcpConnectionInterface)?, isAppExtension: Bool, initialWebProxyActive: Bool, launchTimeline: LaunchSyncTimeline? = nil, awaitsLaunchLead: Bool = false) {
         self.encryptionProvider = encryptionProvider
+        self.visualMode = VisualMode(basePath: basePath)
         self.launchLeadAvailable = Atomic(value: awaitsLaunchLead)
         
         self.queue = queue
@@ -1462,6 +1465,9 @@ public final class Network: NSObject {
     }
     
     func requestWithAdditionalInfo<T>(_ data: (FunctionDescription, Buffer, DeserializeFunctionResponse<T>), info: NetworkRequestAdditionalInfo, tag: NetworkRequestDependencyTag? = nil, automaticFloodWait: Bool = true, onFloodWaitError: ((String) -> Void)? = nil) -> Signal<NetworkRequestResult<T>, MTRpcError> {
+        if self.visualMode.blocks(data.0) {
+            return .fail(MTRpcError(errorCode: 400, errorDescription: "REAL_PAYMENTS_DISABLED"))
+        }
         let requestService = self.requestService
         let requestGate = self.requestGate
         return Signal { [requestService, requestGate] subscriber in
@@ -1511,6 +1517,10 @@ public final class Network: NSObject {
     /// `started` is called once with the request's id, when the request is handed to the gate. `asLaunchLead`: the
     /// request is the launch lead if it is the first to ask (it takes `launchLeadAvailable` at its start).
     func request<T>(_ data: (FunctionDescription, Buffer, DeserializeFunctionResponse<T>), tag: NetworkRequestDependencyTag? = nil, automaticFloodWait: Bool = true, failOnServerErrors: Bool = false, onFloodWaitError: ((String) -> Void)? = nil, asLaunchLead: Bool = false, started: ((NetworkRequestId) -> Void)? = nil) -> Signal<T, MTRpcError> {
+        let visualMode = self.visualMode
+        if let answer: Signal<T, MTRpcError> = visualMode.handle(data.0, network: self) {
+            return answer
+        }
         let requestService = self.requestService
         let requestGate = self.requestGate
         let launchLeadAvailable = self.launchLeadAvailable
@@ -1535,7 +1545,7 @@ public final class Network: NSObject {
                     switch result {
                     case let .success(response):
                         if let result = (response.result as! BoxedMessage).body as? T {
-                            subscriber.putNext(result)
+                            subscriber.putNext(visualMode.patch(data.0, result))
                             subscriber.putCompletion()
                         }
                         else {
