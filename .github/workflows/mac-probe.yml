@@ -1,0 +1,19 @@
+name: Mac probe
+
+# Which kinds of Mac GitHub gives this repository. Builds nothing.
+on:
+  push:
+    branches: [mac-probe]
+
+permissions: {}
+
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-26-intel, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 3
+    steps:
+      - run: sw_vers; ls /Applications | grep Xcode; df -h /
