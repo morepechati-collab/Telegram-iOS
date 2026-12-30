@@ -1,0 +1,27 @@
+name: Script test
+on:
+  push:
+    branches: [mac-probe]
+permissions: {}
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env: {TG_API_ID: "12345", TG_API_HASH: fakehash, IPA_PASSWORD: fakepassword, PROJECT_BUILD_NUMBER: "7"}
+    steps:
+      - run: git clone -q --depth 1 -b mac-probe https://github.com/${{ github.repository }} . && sudo apt-get install -yq zstd >/dev/null; mkdir -p ~/bin; printf '#!/bin/sh\n' > ~/bin/xcodebuild; chmod +x ~/bin/xcodebuild; echo "$HOME/bin" >> $GITHUB_PATH
+      - name: Time runs out
+        run: |
+          date +%s > ~/mod-started
+          time FAKE=slow MOD_BUILD_UNTIL_MINUTES=0.1 python3 -u build-system/mod/codemagic_build.py; cat out/RESULT.txt; ls -la ~/mod-cache
+          grep -q "NOT FINISHED" out/RESULT.txt && test ! -e out/mod.ipa.enc
+      - name: Compile error, cache used
+        run: |
+          rm -rf ~/telegram-bazel-cache out; date +%s > ~/mod-started
+          FAKE=error python3 -u build-system/mod/codemagic_build.py; cat out/errors.txt
+          grep -q FAILED out/RESULT.txt && grep -q "hash \*\*\*" out/build.log && ! grep -rq fakehash out && test ! -e ~/telegram-bazel-cache/tmp
+      - name: Ready
+        run: |
+          rm -rf ~/telegram-bazel-cache out; date +%s > ~/mod-started
+          FAKE=ok python3 -u build-system/mod/codemagic_build.py
+          grep -q READY out/RESULT.txt && openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -in out/mod.ipa.enc -pass env:IPA_PASSWORD | grep -q "the ipa"
