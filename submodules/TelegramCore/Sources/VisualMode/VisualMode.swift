@@ -428,12 +428,12 @@ public final class VisualMode {
                 state.gifts.append(gift)
                 moved = (gift, apiGift)
             }
-            guard let moved else {
+            guard let (gift, apiGift) = moved else {
                 // A real gift: transferring it can cost real Stars.
                 subscriber.putError(VisualMode.error(VisualMode.blocked))
                 return EmptyDisposable
             }
-            self.addMessage(moved.0, moved.1, price: nil, message: nil, nameHidden: false)
+            self.addMessage(gift, apiGift, price: nil, message: nil, nameHidden: false)
             subscriber.putNext(self.updates(balanceTon: nil))
             subscriber.putCompletion()
             return EmptyDisposable
