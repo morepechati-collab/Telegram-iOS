@@ -4,7 +4,7 @@ name: Mod IPA retry
 # A build that did start, or that somebody cancelled, is left alone.
 on:
   workflow_run:
-    workflows: ["Mod IPA"]
+    workflows: ["Mod IPA", "Mod IPA 26"]
     types: [completed]
 
 permissions:

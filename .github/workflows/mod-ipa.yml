@@ -3,19 +3,29 @@ name: Mod IPA
 # Started by hand only (Actions -> Mod IPA -> Run workflow). Needs three repository secrets: TG_API_ID, TG_API_HASH and
 # IPA_PASSWORD. The IPA holds the api_hash, so the artifact, which others can download from a public repository, is
 # encrypted. Never upload the plain IPA or make a release of it.
+#
+# "Mod IPA 26" (mod-ipa-26.yml) calls this with an older Mac and Xcode 26, which GitHub has more of.
 on:
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      runner:
+        type: string
+        required: true
+      xcode:
+        type: string
+        required: true
 
 permissions:
   contents: read
 
 concurrency:
-  group: mod-ipa
+  group: mod-ipa-${{ inputs.runner || 'xcode-27' }}
   cancel-in-progress: false
 
 jobs:
   build:
-    runs-on: xcode-27
+    runs-on: ${{ inputs.runner || 'xcode-27' }}
     timeout-minutes: 355
 
     steps:
@@ -38,20 +48,28 @@ jobs:
           fetch-depth: 1
 
       - name: Select Xcode
+        env:
+          XCODE: ${{ inputs.xcode }}
         run: |
-          VERSION=$(python3 -c 'import json; print(json.load(open("versions.json"))["xcode"])')
+          VERSION=${XCODE:-$(python3 -c 'import json; print(json.load(open("versions.json"))["xcode"])')}
           if [ -d "/Applications/Xcode_$VERSION.app" ]; then
             sudo xcode-select -s "/Applications/Xcode_$VERSION.app/Contents/Developer"
           fi
           xcodebuild -version
+          swiftc --version
+          # ScreenCaptureKit is in the iOS SDK from Xcode 27 on; the code that uses it is behind canImport.
+          if [ ! -d "$(xcrun --sdk iphoneos --show-sdk-path)/System/Library/Frameworks/ScreenCaptureKit.framework" ]; then
+            sed -i '' 's/\["-Wl,-weak_framework,ScreenCaptureKit"\]/[]/' submodules/TelegramCallsUI/BUILD
+            git diff --stat
+          fi
           df -h /
 
       - name: Restore the build cache
         uses: actions/cache/restore@v4
         with:
           path: ~/telegram-bazel-cache
-          key: bazel-${{ github.run_id }}
-          restore-keys: bazel-
+          key: bazel-${{ inputs.runner || 'xcode-27' }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: bazel-${{ inputs.runner || 'xcode-27' }}-
 
       - name: Build
         timeout-minutes: 320
@@ -96,7 +114,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: ~/telegram-bazel-cache
-          key: bazel-${{ github.run_id }}
+          key: bazel-${{ inputs.runner || 'xcode-27' }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Encrypt the IPA
         env:

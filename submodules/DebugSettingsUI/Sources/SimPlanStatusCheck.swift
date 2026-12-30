@@ -73,6 +73,7 @@ private func errorDescription(_ error: Error) -> String {
     return "\(error.domain) \(error.code): \(error.localizedDescription)"
 }
 
+#if compiler(>=6.4)
 @available(iOS 27.0, *)
 private func authorizationName(_ value: CTCellularPlanStatusAuthorization) -> String {
     switch value {
@@ -175,6 +176,18 @@ private func runSimPlanStatusCheck(phoneNumber: String) async -> SimPlanStatusCh
     ]
     return SimPlanStatusCheckReport(verdict: verdict, details: details)
 }
+#else
+// Xcode 26: its SDK has no phone-number API in CTCellularPlanStatus.
+@available(iOS 27.0, *)
+@MainActor
+private func runSimPlanStatusCheck(phoneNumber: String) async -> SimPlanStatusCheckReport {
+    return SimPlanStatusCheckReport(verdict: "ERROR: built without the iOS 27 SDK.", details: [
+        "Number: \(maskedPhoneNumber(phoneNumber))",
+        "Lines: \(cellularLinesDescription())",
+        "Device: \(deviceModelIdentifier()), iOS \(UIDevice.current.systemVersion)"
+    ])
+}
+#endif
 
 private func presentSimPlanStatusResult(context: AccountContext, phoneNumber: String, report: SimPlanStatusCheckReport, present: @escaping (ViewController) -> Void) {
     Logger.shared.log("SimPlanCheck", ([report.verdict] + report.details).joined(separator: " | "))

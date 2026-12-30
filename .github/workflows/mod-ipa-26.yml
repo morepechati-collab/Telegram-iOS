@@ -1,0 +1,19 @@
+name: Mod IPA 26
+
+# "Mod IPA" on a Mac with Xcode 26: GitHub seldom has a free one with Xcode 27. Such a build lacks what needs the iOS 27
+# SDK. Starts by hand, and on every push to the mod's branch.
+on:
+  workflow_dispatch:
+  push:
+    branches: [visual-mod-ios]
+
+permissions:
+  contents: read
+
+jobs:
+  ipa:
+    uses: ./.github/workflows/mod-ipa.yml
+    with:
+      runner: macos-26
+      xcode: "26.6"
+    secrets: inherit
