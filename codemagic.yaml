@@ -1,0 +1,32 @@
+# The mod's IPA on Codemagic: a free personal account has 250 Mac minutes a month, 120 per build and a 3 GB cache.
+# Started by hand only, so that no minutes are spent unasked. Needs the variable group "mod" with TG_API_ID, TG_API_HASH
+# and IPA_PASSWORD, all marked secret.
+workflows:
+  mod-ipa:
+    name: Mod IPA
+    instance_type: mac_mini_m2
+    max_build_duration: 120
+    environment:
+      groups:
+        - mod
+      xcode: 27.1
+    cache:
+      cache_paths:
+        - $HOME/mod-cache
+    scripts:
+      - name: Check the secrets
+        script: |
+          #!/bin/bash
+          for name in TG_API_ID TG_API_HASH IPA_PASSWORD; do
+            if [ -z "${!name}" ]; then
+              echo "The variable $name is not set"
+              exit 1
+            fi
+          done
+          date +%s > "$HOME/mod-started"
+      - name: Fetch the submodules
+        script: git submodule update --init --recursive --depth 1 --jobs 4
+      - name: Build
+        script: python3 -u build-system/mod/codemagic_build.py
+    artifacts:
+      - out/*
