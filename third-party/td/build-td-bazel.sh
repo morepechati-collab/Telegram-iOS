@@ -17,6 +17,12 @@ options="$options -DOPENSSL_INCLUDE_DIR=${OPENSSL_DIR}/src/include"
 options="$options -DCMAKE_BUILD_TYPE=Release"
 options="$options -DIOS_DEPLOYMENT_TARGET=13.0"
 
+# Bazel's PATH has neither sysctl nor Homebrew. CMake looks into Homebrew by itself, and the ccache it finds there cannot be run.
+PATH="$PATH:/usr/sbin"
+sed 's/^find_program(CCACHE_FOUND ccache)/set(CCACHE_FOUND 0)/' "$SOURCE_DIR/CMakeLists.txt" > "$SOURCE_DIR/CMakeLists.txt.new"
+rm -f "$SOURCE_DIR/CMakeLists.txt"
+mv "$SOURCE_DIR/CMakeLists.txt.new" "$SOURCE_DIR/CMakeLists.txt"
+
 cd "$BUILD_DIR"
 
 # Generate source files

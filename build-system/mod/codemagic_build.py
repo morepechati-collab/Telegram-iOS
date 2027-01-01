@@ -5,13 +5,17 @@ Codemagic keeps the cache of a successful build only. So this ends without an er
 code did not compile, and says what happened in out/RESULT.txt. The IPA holds the api_hash: only its encrypted copy
 goes to out/, and the secrets are cut out of everything that is written there.
 """
+import datetime
+import hashlib
 import json
 import os
+import plistlib
 import re
 import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 
@@ -21,6 +25,7 @@ SAVED_CACHE = os.path.join(HOME, 'mod-cache')
 PACKED_CACHE = os.path.join(SAVED_CACHE, 'bazel.tar.zst')
 OUT = 'out'
 IPA = 'bazel-bin/Telegram/Telegram.ipa'
+PROFILES = 'build-system/fake-codesigning/profiles'
 
 # From the start of the build: packing and uploading the cache must fit into what is left of 120 minutes.
 BUILD_UNTIL_MINUTES = float(os.environ.get('MOD_BUILD_UNTIL_MINUTES', '97'))
@@ -102,6 +107,65 @@ def write_configuration(path):
         json.dump(configuration, file)
 
 
+METAL_TEST = 'kernel void mod_test(device float *data [[buffer(0)]], uint i [[thread_position_in_grid]]) { data[i] += 1.0; }'
+
+
+def metal_works():
+    """Compiles a shader eight times at once with the bare environment that bazel gives its actions."""
+    directory = tempfile.mkdtemp()
+    source = os.path.join(directory, 'test.metal')
+    with open(source, 'w') as file:
+        file.write(METAL_TEST + '\n')
+    developer_dir = subprocess.run(['xcode-select', '-p'], capture_output=True, text=True).stdout.strip()
+    environment = {'PATH': '/bin:/usr/bin:/usr/local/bin', 'DEVELOPER_DIR': os.environ.get('DEVELOPER_DIR', developer_dir)}
+    runs = [subprocess.Popen(
+        ['/usr/bin/xcrun', '--sdk', 'iphoneos', 'metal', '-target', 'air64-apple-ios15.0', '-c', source, '-o', os.path.join(directory, '{}.air'.format(i))],
+        env=environment, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
+    ) for i in range(8)]
+    outputs = [run.communicate()[0] for run in runs]
+    failed = [output for run, output in zip(runs, outputs) if run.returncode != 0]
+    if failed:
+        print('metal: {} of 8 failed: {}'.format(len(failed), failed[0].strip()))
+    return not failed
+
+
+def prepare_metal():
+    """Xcode comes without the Metal compiler since version 26; the shaders need it."""
+    if metal_works():
+        return True
+    subprocess.run(['xcodebuild', '-downloadComponent', 'MetalToolchain'])
+    if metal_works():
+        return True
+    # As in build-system/Make/TartBuild.py: mount the toolchain and put its `metal` in place of Xcode's stub.
+    subprocess.run(['/bin/bash', '-c', '''
+        if [ ! -d /Volumes/MetalToolchainCryptex ]; then
+            DMG="$(ls -t /System/Library/AssetsV2/com_apple_MobileAsset_MetalToolchain/*.asset/AssetData/Restore/*.dmg 2>/dev/null | head -n 1)"
+            [ -n "$DMG" ] && sudo hdiutil attach "$DMG" -mountpoint /Volumes/MetalToolchainCryptex -nobrowse -quiet
+        fi
+        REAL=/Volumes/MetalToolchainCryptex/Metal.xctoolchain/usr/bin/metal
+        [ -x "$REAL" ] && sudo ln -sf "$REAL" "$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/bin/metal"
+    '''])
+    return metal_works()
+
+
+def signing_works():
+    """The test identity must be able to sign, and no test profile may have expired."""
+    for name in sorted(os.listdir(PROFILES)):
+        decoded = subprocess.run(['security', 'cms', '-D', '-i', os.path.join(PROFILES, name)], capture_output=True)
+        if decoded.returncode != 0:
+            print('{} cannot be read: {}'.format(name, decoded.stderr.decode('utf-8', 'replace')))
+            return False
+        profile = plistlib.loads(decoded.stdout)
+        if profile['ExpirationDate'] < datetime.datetime.now():
+            print('{} expired on {}'.format(name, profile['ExpirationDate']))
+            return False
+    identity = hashlib.sha1(profile['DeveloperCertificates'][0]).hexdigest().upper()
+    test = os.path.join(tempfile.mkdtemp(), 'test')
+    shutil.copyfile('/bin/ls', test)
+    os.chmod(test, 0o755)
+    return subprocess.run(['codesign', '--force', '--sign', identity, '--timestamp=none', test]).returncode == 0
+
+
 def build(configuration_path, deadline):
     """Returns the exit code (None when the time ran out) and the build's output."""
     command = [
@@ -143,6 +207,13 @@ def build(configuration_path, deadline):
     return (None if timed_out.is_set() else code), lines
 
 
+def finish(result, start):
+    result += '\n{:.0f} minutes'.format((time.time() - start) / 60.0)
+    with open(os.path.join(OUT, 'RESULT.txt'), 'w') as file:
+        file.write(result + '\n')
+    print('=' * 60 + '\n' + result)
+
+
 def main():
     start = started_at()
     os.makedirs(OUT, exist_ok=True)
@@ -151,10 +222,16 @@ def main():
     if shutil.which('zstd') is None:
         subprocess.run(['brew', 'install', 'zstd'], check=True)
 
+    subprocess.run([sys.executable, 'build-system/Make/ImportCertificates.py', '--path', 'build-system/fake-codesigning/certs'], check=True)
+    # What cannot work is found here, in the first minutes, and not after an hour of compiling.
+    missing = [name for name, works in (('metal', prepare_metal()), ('signing', signing_works())) if not works]
+    if missing:
+        finish('NOT STARTED: this Mac is not ready: ' + ', '.join(missing), start)
+        return
+
     unpack_cache()
     configuration_path = os.path.join(HOME, 'mod-configuration.json')
     write_configuration(configuration_path)
-    subprocess.run([sys.executable, 'build-system/Make/ImportCertificates.py', '--path', 'build-system/fake-codesigning/certs'], check=True)
     # Extensions are left out: a free Apple ID has few app ids, and one app is simpler to sign again.
     # Through .bazelrc, because Make.py takes --bazelArguments and never uses it.
     with open('.bazelrc', 'a') as file:
@@ -163,7 +240,7 @@ def main():
     code, lines = build(configuration_path, start + BUILD_UNTIL_MINUTES * 60.0)
     with open(os.path.join(OUT, 'build.log'), 'w') as file:
         file.writelines(lines)
-    errors = [line for line in lines if re.search(r'\berror:|^ERROR|Undefined symbols', line)]
+    errors = [line for line in lines if re.search(r'\berror:|^ERROR|Undefined symbols|command not found|\*\*\* \[', line)]
     if errors:
         with open(os.path.join(OUT, 'errors.txt'), 'w') as file:
             file.writelines(dict.fromkeys(errors))
@@ -182,10 +259,10 @@ def main():
         result = 'FAILED: exit code {}, see errors.txt'.format(code)
 
     pack_cache()
-    result += '\n{:.0f} minutes'.format((time.time() - start) / 60.0)
-    with open(os.path.join(OUT, 'RESULT.txt'), 'w') as file:
-        file.write(result + '\n')
-    print('=' * 60 + '\n' + result)
+    # Once more at the end, because Codemagic shows the end of a long log first.
+    print('=' * 60)
+    sys.stdout.writelines(list(dict.fromkeys(errors))[:200])
+    finish(result, start)
 
 
 if __name__ == '__main__':
