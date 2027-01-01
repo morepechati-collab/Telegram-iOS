@@ -29,6 +29,8 @@ public final class VisualMode {
         /// Slugs that left the market on this device.
         var sold: [String] = []
         var lastId: Int32 = -1_000_000_000
+        /// Whether the account's own profile shows the TON balance.
+        var showsTon: Bool = true
 
         init() {
         }
@@ -39,6 +41,7 @@ public final class VisualMode {
             case gifts
             case sold
             case lastId
+            case showsTon
         }
 
         // Every key is optional: a file written by an older version of the mod must still open.
@@ -50,6 +53,7 @@ public final class VisualMode {
             self.gifts = try container.decodeIfPresent([Gift].self, forKey: .gifts) ?? defaults.gifts
             self.sold = try container.decodeIfPresent([String].self, forKey: .sold) ?? defaults.sold
             self.lastId = try container.decodeIfPresent(Int32.self, forKey: .lastId) ?? defaults.lastId
+            self.showsTon = try container.decodeIfPresent(Bool.self, forKey: .showsTon) ?? defaults.showsTon
         }
     }
 
@@ -61,6 +65,7 @@ public final class VisualMode {
     private let path: String
     private let state: Atomic<State>
     private let setup = Atomic<Setup?>(value: nil)
+    private let profileTonPromise: ValuePromise<Int64?>
 
     init(basePath: String) {
         self.path = basePath + "/visual-mode.json"
@@ -76,6 +81,7 @@ public final class VisualMode {
             }
         }
         self.state = Atomic(value: loaded)
+        self.profileTonPromise = ValuePromise(VisualMode.profileTon(loaded), ignoreRepeated: true)
     }
 
     func attach(accountPeerId: PeerId, postbox: Postbox) {
@@ -89,7 +95,7 @@ public final class VisualMode {
     /// Runs `f` on the state under its lock and saves the result if it changed.
     private func update<R>(_ f: (inout State) -> R) -> R {
         var result: R?
-        let _ = self.state.modify { current in
+        let saved = self.state.modify { current in
             var updated = current
             result = f(&updated)
             if updated != current, let data = try? JSONEncoder().encode(updated) {
@@ -97,6 +103,7 @@ public final class VisualMode {
             }
             return updated
         }
+        self.profileTonPromise.set(VisualMode.profileTon(saved))
         return result!
     }
 
@@ -112,6 +119,29 @@ public final class VisualMode {
         self.update { state in
             state.stars = max(0, stars)
             state.nanoTon = max(0, nanoTon)
+        }
+    }
+
+    private static func profileTon(_ state: State) -> Int64? {
+        return state.showsTon && state.nanoTon > 0 ? state.nanoTon : nil
+    }
+
+    /// The TON balance (in nano) the account's own profile shows, nil when it shows none.
+    public var profileTon: Int64? {
+        return self.state.with { VisualMode.profileTon($0) }
+    }
+
+    public var profileTonSignal: Signal<Int64?, NoError> {
+        return self.profileTonPromise.get()
+    }
+
+    public var showsTonInProfile: Bool {
+        return self.state.with { $0.showsTon }
+    }
+
+    public func setShowsTonInProfile(_ value: Bool) {
+        self.update { state in
+            state.showsTon = value
         }
     }
 

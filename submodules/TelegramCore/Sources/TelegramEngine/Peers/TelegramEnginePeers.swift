@@ -823,6 +823,13 @@ public extension TelegramEngine {
             return _internal_updatedChatListFiltersInfo(postbox: self.account.postbox)
         }
 
+        /// Puts every chat there is now into the folder "Для жизни". Whoever is not a contact and writes for the first time
+        /// later gets into the folder "Стрим": its rule is "everybody outside the contacts, but the people of now".
+        /// Both are ordinary Telegram folders, so the rule works on every device of the account.
+        public func sortChatsIntoLifeAndStreamFolders() -> Signal<LifeAndStreamFoldersResult, LifeAndStreamFoldersError> {
+            return _internal_sortChatsIntoLifeAndStreamFolders(postbox: self.account.postbox, accountPeerId: self.account.peerId)
+        }
+
         public func currentChatListFilters() -> Signal<[ChatListFilter], NoError> {
             return _internal_currentChatListFilters(postbox: self.account.postbox)
         }

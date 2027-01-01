@@ -307,6 +307,8 @@ extension PeerInfoScreenNode {
             if let tonContext = self.controller?.tonContext {
                 push(self.context.sharedContext.makeStarsTransactionsScreen(context: self.context, starsContext: tonContext))
             }
+        case .visualMode:
+            push(visualModeSettingsController(context: self.context))
         case .wallet:
             guard WalletConfiguration.with(appConfiguration: self.context.currentAppConfiguration.with { $0 }).isAvailable else {
                 // `wallet_available` can be stale (the `updateConfig` that turns it on is not replayed to an app that

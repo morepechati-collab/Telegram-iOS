@@ -21,6 +21,7 @@ enum SettingsSection: Int, CaseIterable {
     case phone
     case accounts
     case myProfile
+    case visualMode
     case wallet
     case proxy
     case apps
@@ -153,6 +154,10 @@ func settingsItems(data: PeerInfoScreenData?, context: AccountContext, presentat
         
         items[.myProfile]!.append(PeerInfoScreenDisclosureItem(id: 0, text: presentationData.strings.Settings_MyProfile, icon: PresentationResourcesSettings.myProfile, action: {
             interaction.openSettings(.profile)
+        }))
+        
+        items[.visualMode]!.append(PeerInfoScreenDisclosureItem(id: 0, text: "Настройки визуала", icon: PresentationResourcesSettings.yourColor, action: {
+            interaction.openSettings(.visualMode)
         }))
         
         if WalletConfiguration.with(appConfiguration: context.currentAppConfiguration.with { $0 }).isAvailable {

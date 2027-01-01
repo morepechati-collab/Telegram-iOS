@@ -202,6 +202,7 @@ enum PeerInfoSettingsSection {
     case stars
     case ton
     case wallet
+    case visualMode
 }
 
 enum PeerInfoReportType {
@@ -1598,6 +1599,13 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
 
         self.headerNode.openWallet = { [weak self] in
             guard let self, let controller = self.controller, let peer = self.data?.peer else { return }
+            if self.isMyProfile {
+                // The balance shown here is the mod's, so it opens its history and not the card with a wallet's address.
+                if let tonContext = self.context.tonContext {
+                    controller.push(self.context.sharedContext.makeStarsTransactionsScreen(context: self.context, starsContext: tonContext))
+                }
+                return
+            }
             let screen = PeerWalletScreen(context: self.context, updatedPresentationData: controller.updatedPresentationData, peer: peer, card: (self.data?.cachedData as? CachedUserData)?.walletCard, sourceView: self.headerNode.walletBalance?.view, sendMoney: { [weak self] peerWalletScreen in
                 guard let self, let controller = self.controller else { return }
                 if peer.id == self.context.account.peerId {
